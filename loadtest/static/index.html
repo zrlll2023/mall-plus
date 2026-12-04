@@ -1,0 +1,999 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RLmall 秒杀压测大屏 · 云端内网压测控制台</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --bg-card: #111827;
+      --bg-card-alt: #162033;
+      --border: #1f2d45;
+      --text: #e5edf7;
+      --muted: #8ea0b8;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --success: #10b981;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+      --cyan: #06b6d4;
+      --purple: #8b5cf6;
+      --radius: 12px;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: radial-gradient(circle at top right, #13223e 0%, var(--bg) 52%);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.5;
+    }
+
+    .container {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 20px 24px 40px;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 16px 22px;
+      background: rgba(17, 24, 39, 0.85);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      backdrop-filter: blur(10px);
+      margin-bottom: 20px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .brand-badge {
+      width: 40px;
+      height: 40px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, var(--primary), var(--cyan));
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 18px;
+      color: #fff;
+      box-shadow: 0 4px 18px rgba(59, 130, 246, 0.35);
+    }
+    .brand h1 { font-size: 18px; font-weight: 700; letter-spacing: 0.3px; }
+    .brand p { font-size: 12px; color: var(--muted); }
+
+    .health-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      background: var(--bg-card-alt);
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--muted);
+    }
+    .dot.ok { background: var(--success); box-shadow: 0 0 8px var(--success); }
+    .dot.err { background: var(--danger); box-shadow: 0 0 8px var(--danger); }
+
+    .grid-main {
+      display: grid;
+      grid-template-columns: 360px 1fr;
+      gap: 20px;
+      align-items: start;
+    }
+    @media (max-width: 1080px) {
+      .grid-main { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: rgba(17, 24, 39, 0.9);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px 20px;
+      margin-bottom: 18px;
+    }
+    .card-title {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 15px;
+      font-weight: 600;
+      margin-bottom: 14px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    .step-tag {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: rgba(59, 130, 246, 0.16);
+      color: #7db4ff;
+      margin-right: 6px;
+    }
+
+    .form-group { margin-bottom: 12px; }
+    .form-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    label {
+      display: block;
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 5px;
+    }
+    input, select {
+      width: 100%;
+      padding: 9px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #0d1526;
+      color: var(--text);
+      font-size: 13px;
+      outline: none;
+      transition: border-color 0.2s;
+    }
+    input:focus, select:focus { border-color: var(--primary); }
+
+    .btn-row { display: flex; gap: 10px; margin-top: 14px; }
+    button {
+      cursor: pointer;
+      border: none;
+      border-radius: 8px;
+      padding: 10px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      transition: all 0.15s ease;
+    }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-primary {
+      background: linear-gradient(135deg, var(--primary), #2563eb);
+      color: #fff;
+      flex: 1;
+    }
+    .btn-primary:hover:not(:disabled) { filter: brightness(1.08); }
+    .btn-success {
+      background: linear-gradient(135deg, #10b981, #059669);
+      color: #fff;
+      flex: 1;
+    }
+    .btn-success:hover:not(:disabled) { filter: brightness(1.08); }
+    .btn-danger {
+      background: rgba(239, 68, 68, 0.16);
+      color: #fca5a5;
+      border: 1px solid rgba(239, 68, 68, 0.35);
+    }
+    .btn-danger:hover:not(:disabled) { background: rgba(239, 68, 68, 0.28); }
+    .btn-ghost {
+      background: var(--bg-card-alt);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      font-size: 12px;
+    }
+    .btn-ghost:hover:not(:disabled) { border-color: var(--primary); }
+
+    .hint {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 8px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: rgba(30, 41, 59, 0.45);
+      border-left: 3px solid var(--cyan);
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+    @media (max-width: 780px) {
+      .kpi-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+    .kpi {
+      background: rgba(17, 24, 39, 0.92);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 15px 16px;
+      position: relative;
+      overflow: hidden;
+    }
+    .kpi::before {
+      content: "";
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 3px;
+      background: var(--accent, var(--primary));
+    }
+    .kpi-label { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+    .kpi-value { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .kpi-sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
+
+    .progress-wrap {
+      margin-bottom: 18px;
+      background: rgba(17, 24, 39, 0.9);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px 18px;
+    }
+    .progress-head {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 8px;
+    }
+    .progress-bar {
+      height: 10px;
+      border-radius: 999px;
+      background: #0d1526;
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--primary), var(--cyan), var(--success));
+      transition: width 0.25s ease;
+    }
+
+    .chart-box {
+      width: 100%;
+      height: 210px;
+      position: relative;
+    }
+    canvas { width: 100%; height: 100%; display: block; }
+
+    .breakdown-bar {
+      display: flex;
+      height: 14px;
+      border-radius: 999px;
+      overflow: hidden;
+      background: #0d1526;
+      margin: 10px 0;
+    }
+    .seg-ok { background: var(--success); }
+    .seg-soldout { background: var(--primary); }
+    .seg-dup { background: var(--warn); }
+    .seg-err { background: var(--danger); }
+
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .legend span { display: inline-flex; align-items: center; gap: 6px; }
+    .swatch { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+
+    .audit-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    @media (max-width: 780px) {
+      .audit-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+    .audit-metric {
+      background: #0d1526;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+    .audit-metric .lbl { font-size: 11px; color: var(--muted); }
+    .audit-metric .val { font-size: 20px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+
+    .checks-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .badge {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+    }
+    .badge-pass { background: rgba(16, 185, 129, 0.15); color: #6ee7b7; border-color: rgba(16, 185, 129, 0.35); }
+    .badge-warn { background: rgba(245, 158, 11, 0.15); color: #fcd34d; border-color: rgba(245, 158, 11, 0.35); }
+    .badge-fail { background: rgba(239, 68, 68, 0.15); color: #fca5a5; border-color: rgba(239, 68, 68, 0.35); }
+    .badge-idle { background: rgba(148, 163, 184, 0.12); color: var(--muted); border-color: var(--border); }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+    th, td {
+      padding: 9px 10px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    th { color: var(--muted); font-weight: 600; background: rgba(13, 21, 38, 0.6); }
+    .table-wrap { overflow-x: auto; }
+
+    .error-list {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: rgba(239, 68, 68, 0.08);
+      border: 1px solid rgba(239, 68, 68, 0.25);
+      font-size: 12px;
+      color: #fecaca;
+      display: none;
+    }
+
+    .toast {
+      position: fixed;
+      right: 24px;
+      bottom: 24px;
+      padding: 12px 16px;
+      border-radius: 10px;
+      background: #1e293b;
+      border: 1px solid var(--primary);
+      color: #fff;
+      font-size: 13px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.45);
+      opacity: 0;
+      transform: translateY(12px);
+      transition: all 0.25s ease;
+      pointer-events: none;
+      z-index: 999;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <div class="brand-badge">RL</div>
+        <div>
+          <h1>RLmall 秒杀压测大屏</h1>
+          <p>云端内网高并发发压 · 实时 QPS / P99 监控 · Redis & MySQL 防超卖自动核对</p>
+        </div>
+      </div>
+      <div class="health-bar">
+        <div class="pill"><span id="dot-app" class="dot"></span><span id="txt-app">Spring Boot 检测中</span></div>
+        <div class="pill"><span id="dot-mysql" class="dot"></span><span id="txt-mysql">MySQL 检测中</span></div>
+        <div class="pill"><span id="dot-redis" class="dot"></span><span id="txt-redis">Redis 检测中</span></div>
+        <button class="btn-ghost" onclick="refreshHealth()">刷新状态</button>
+        <a id="knife4j-link" href="#" target="_blank" style="text-decoration:none">
+          <button class="btn-ghost" type="button">Knife4j 文档</button>
+        </a>
+      </div>
+    </header>
+
+    <div class="grid-main">
+      <!-- Left Column: Controls -->
+      <div>
+        <div class="card">
+          <div class="card-title">
+            <div><span class="step-tag">STEP 1</span>一键准备 / 重置压测环境</div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label>秒杀券 ID (voucherId)</label>
+              <input id="inp-voucher-id" type="number" value="100" min="1" />
+            </div>
+            <div class="form-group">
+              <label>初始秒杀库存</label>
+              <input id="inp-stock" type="number" value="200" min="1" max="100000" />
+            </div>
+          </div>
+          <div class="form-group">
+            <label>预热虚拟用户 Token 数量（写入 Redis）</label>
+            <input id="inp-users" type="number" value="1000" min="10" max="20000" />
+          </div>
+          <div class="btn-row">
+            <button id="btn-prepare" class="btn-primary" onclick="doPrepare()">一键重置库存 & 预热用户</button>
+          </div>
+          <div id="prepare-hint" class="hint">
+            自动创建/重置秒杀券（有效期 24h）、清空该券历史订单、同步 Redis <code>seckill:stock</code> 并批量写入虚拟用户登录态。
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">
+            <div><span class="step-tag">STEP 2</span>云端内网高并发发压</div>
+          </div>
+          <div class="form-group">
+            <label>被测后端地址（云端容器默认内网直连 http://app:8080）</label>
+            <input id="inp-target" type="text" value="http://app:8080" />
+          </div>
+          <div class="form-group">
+            <label>压测场景</label>
+            <select id="sel-scenario" onchange="onScenarioChange()">
+              <option value="seckill_unique">秒杀高并发抢购（不同用户 · 验证吞吐与防超卖）</option>
+              <option value="seckill_duplicate">一人多单并发撞击（少量用户重发 · 验证防重幂等）</option>
+              <option value="shop_read">热点商铺读缓存（GET /shop/{id} · 验证缓存性能）</option>
+            </select>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label>并发协程数 (Concurrency)</label>
+              <input id="inp-concurrency" type="number" value="100" min="1" max="2000" />
+            </div>
+            <div class="form-group">
+              <label>总请求数 (Total Requests)</label>
+              <input id="inp-total" type="number" value="1000" min="1" max="50000" />
+            </div>
+          </div>
+          <div class="form-row" id="extra-row" style="display:none">
+            <div class="form-group" id="grp-dup" style="display:none">
+              <label>撞击用户池人数</label>
+              <input id="inp-dup-users" type="number" value="20" min="1" max="500" />
+            </div>
+            <div class="form-group" id="grp-shop" style="display:none">
+              <label>商铺 ID (shopId)</label>
+              <input id="inp-shop-id" type="number" value="1" min="1" />
+            </div>
+          </div>
+          <div class="form-group">
+            <label>本次对比标签（用于历史记录表，如：同步锁版 / Kafka 3.9.2 异步版）</label>
+            <input id="inp-label" type="text" placeholder="例如：Redis Lua + 阻塞队列 (100并发)" />
+          </div>
+          <div class="btn-row">
+            <button id="btn-run" class="btn-success" onclick="doRun()">一键开始云端压测</button>
+            <button id="btn-stop" class="btn-danger" onclick="doStop()" disabled>停止</button>
+          </div>
+          <div class="hint">
+            发压引擎运行在云端 Docker 内网，不受浏览器 6 并发上限和 12Mbps 公网带宽干扰。
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Column: Live Dashboard -->
+      <div>
+        <div class="kpi-grid">
+          <div class="kpi" style="--accent: var(--cyan);">
+            <div class="kpi-label">吞吐量 (QPS)</div>
+            <div class="kpi-value" id="kpi-qps">0.0</div>
+            <div class="kpi-sub" id="kpi-elapsed">耗时 0.00 s</div>
+          </div>
+          <div class="kpi" style="--accent: var(--purple);">
+            <div class="kpi-label">P99 响应延迟</div>
+            <div class="kpi-value" id="kpi-p99">0 ms</div>
+            <div class="kpi-sub" id="kpi-lat-detail">Avg 0 · P50 0 · P95 0 ms</div>
+          </div>
+          <div class="kpi" style="--accent: var(--success);">
+            <div class="kpi-label">业务成功 (抢到/命中)</div>
+            <div class="kpi-value" id="kpi-success">0</div>
+            <div class="kpi-sub" id="kpi-reject">库存不足 0 · 重复拦截 0</div>
+          </div>
+          <div class="kpi" style="--accent: var(--danger);">
+            <div class="kpi-label">异常 / HTTP 错误</div>
+            <div class="kpi-value" id="kpi-err">0</div>
+            <div class="kpi-sub" id="kpi-err-rate">错误率 0.00%</div>
+          </div>
+        </div>
+
+        <div class="progress-wrap">
+          <div class="progress-head">
+            <span id="prog-status">状态：待机（建议先点击左侧 STEP 1 预热数据）</span>
+            <span id="prog-count">0 / 0 (0%)</span>
+          </div>
+          <div class="progress-bar">
+            <div id="prog-fill" class="progress-fill"></div>
+          </div>
+          <div class="breakdown-bar" title="请求结果分布">
+            <div id="seg-ok" class="seg-ok" style="width:0%"></div>
+            <div id="seg-soldout" class="seg-soldout" style="width:0%"></div>
+            <div id="seg-dup" class="seg-dup" style="width:0%"></div>
+            <div id="seg-err" class="seg-err" style="width:0%"></div>
+          </div>
+          <div class="legend">
+            <span><i class="swatch" style="background:var(--success)"></i>业务成功 (<b id="lg-ok">0</b>)</span>
+            <span><i class="swatch" style="background:var(--primary)"></i>库存不足 (<b id="lg-soldout">0</b>)</span>
+            <span><i class="swatch" style="background:var(--warn)"></i>重复下单拦截 (<b id="lg-dup">0</b>)</span>
+            <span><i class="swatch" style="background:var(--danger)"></i>HTTP/业务异常 (<b id="lg-err">0</b>)</span>
+          </div>
+          <div id="error-list" class="error-list"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">
+            <div>实时 QPS 与响应延迟趋势图</div>
+            <span style="font-size:12px;color:var(--muted)">青线：瞬时 QPS · 紫线：近期平均延迟 (ms)</span>
+          </div>
+          <div class="chart-box">
+            <canvas id="trend-chart"></canvas>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">
+            <div><span class="step-tag">STEP 3</span>Redis & MySQL 数据一致性自动核对</div>
+            <div style="display:flex;align-items:center;gap:8px">
+              <span id="audit-verdict" class="badge badge-idle">等待压测</span>
+              <button class="btn-ghost" onclick="doAudit()">重新核对</button>
+            </div>
+          </div>
+          <div class="audit-grid">
+            <div class="audit-metric">
+              <div class="lbl">初始库存 → MySQL 剩余</div>
+              <div class="val" id="au-mysql-stock">-</div>
+            </div>
+            <div class="audit-metric">
+              <div class="lbl">Redis 剩余库存</div>
+              <div class="val" id="au-redis-stock">-</div>
+            </div>
+            <div class="audit-metric">
+              <div class="lbl">MySQL 订单数 / Redis 集合</div>
+              <div class="val" id="au-orders">-</div>
+            </div>
+            <div class="audit-metric">
+              <div class="lbl">去重用户数 / 重复用户</div>
+              <div class="val" id="au-users">-</div>
+            </div>
+          </div>
+          <div id="audit-msg" style="font-size:12px;color:var(--muted);margin-bottom:6px">
+            压测结束后自动延迟 1.2s 校验库存守恒、一人一单和异步落库一致性；若 Kafka/队列仍在消费，可点击「重新核对」。
+          </div>
+          <div class="checks-row" id="audit-checks">
+            <span class="badge badge-idle">无负库存</span>
+            <span class="badge badge-idle">防超卖守恒</span>
+            <span class="badge badge-idle">严格一人一单</span>
+            <span class="badge badge-idle">Redis/MySQL 一致</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">
+            <div>历史压测对比记录（便于优化前后对比与写入简历）</div>
+            <div style="display:flex;gap:8px">
+              <button class="btn-ghost" onclick="copyMarkdown()">复制 Markdown 表格</button>
+              <button class="btn-ghost" onclick="clearHistory()">清空</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>标签</th>
+                  <th>场景</th>
+                  <th>并发 / 总数</th>
+                  <th>QPS</th>
+                  <th>Avg / P95 / P99 (ms)</th>
+                  <th>成功 / 售罄 / 重单 / 错</th>
+                  <th>一致性核对</th>
+                </tr>
+              </thead>
+              <tbody id="history-body">
+                <tr><td colspan="7" style="text-align:center;color:var(--muted);padding:18px">暂无压测记录</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    let pollTimer = null;
+    let latestHistory = [];
+    let isRunning = false;
+
+    const SCENARIO_LABELS = {
+      seckill_unique: "秒杀高并发",
+      seckill_duplicate: "一人多单撞击",
+      shop_read: "商铺缓存读"
+    };
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      setTimeout(() => el.classList.remove("show"), 2800);
+    }
+
+    function onScenarioChange() {
+      const val = document.getElementById("sel-scenario").value;
+      const row = document.getElementById("extra-row");
+      const dup = document.getElementById("grp-dup");
+      const shop = document.getElementById("grp-shop");
+      if (val === "seckill_duplicate") {
+        row.style.display = "grid";
+        dup.style.display = "block";
+        shop.style.display = "none";
+      } else if (val === "shop_read") {
+        row.style.display = "grid";
+        dup.style.display = "none";
+        shop.style.display = "block";
+      } else {
+        row.style.display = "none";
+      }
+    }
+
+    async function refreshHealth() {
+      const target = document.getElementById("inp-target").value.trim();
+      const knifeLink = document.getElementById("knife4j-link");
+      knifeLink.href = `${window.location.protocol}//${window.location.hostname}:8080/doc.html`;
+
+      try {
+        const resp = await fetch(`/api/health?target=${encodeURIComponent(target)}`);
+        const data = await resp.json();
+        if (data.targetBaseUrl && !document.getElementById("inp-target").dataset.edited) {
+          document.getElementById("inp-target").value = data.targetBaseUrl;
+        }
+        setPill("app", "Spring Boot", data.app);
+        setPill("mysql", "MySQL", data.mysql);
+        setPill("redis", "Redis", data.redis);
+        if (data.prepared && data.prepared.preparedAt) {
+          document.getElementById("prepare-hint").innerHTML =
+            `已就绪：券 <b>#${data.prepared.voucherId}</b> · 初始库存 <b>${data.prepared.stock}</b> · 虚拟用户 <b>${data.prepared.userCount}</b>（${data.prepared.preparedAt}）`;
+        }
+      } catch (e) {
+        showToast("健康检查失败: " + e.message);
+      }
+    }
+
+    function setPill(id, name, info) {
+      const dot = document.getElementById(`dot-${id}`);
+      const txt = document.getElementById(`txt-${id}`);
+      dot.className = "dot " + (info && info.ok ? "ok" : "err");
+      txt.textContent = info && info.ok
+        ? `${name} 正常 (${info.latencyMs}ms)`
+        : `${name} 异常`;
+      txt.title = info ? info.detail : "";
+    }
+
+    async function doPrepare() {
+      const btn = document.getElementById("btn-prepare");
+      btn.disabled = true;
+      btn.textContent = "正在预热数据库与 Redis...";
+      try {
+        const resp = await fetch("/api/prepare", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            voucherId: Number(document.getElementById("inp-voucher-id").value),
+            stock: Number(document.getElementById("inp-stock").value),
+            userCount: Number(document.getElementById("inp-users").value)
+          })
+        });
+        const res = await resp.json();
+        if (!res.ok) throw new Error(res.error || "预热失败");
+        const d = res.data;
+        document.getElementById("prepare-hint").innerHTML =
+          `预热完成（${d.preparedAt}）：券 <b>#${d.voucherId}</b> · 初始库存 <b>${d.stock}</b> · 已注入 <b>${d.userCount}</b> 个用户 Token`;
+        showToast(`环境就绪：库存 ${d.stock}，已注入 ${d.userCount} 个压测用户`);
+      } catch (e) {
+        showToast("预热失败：" + e.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "一键重置库存 & 预热用户";
+      }
+    }
+
+    async function doRun() {
+      const payload = {
+        targetBaseUrl: document.getElementById("inp-target").value.trim(),
+        scenario: document.getElementById("sel-scenario").value,
+        voucherId: Number(document.getElementById("inp-voucher-id").value),
+        initialStock: Number(document.getElementById("inp-stock").value),
+        shopId: Number(document.getElementById("inp-shop-id").value),
+        concurrency: Number(document.getElementById("inp-concurrency").value),
+        totalRequests: Number(document.getElementById("inp-total").value),
+        dupUserPool: Number(document.getElementById("inp-dup-users").value),
+        label: document.getElementById("inp-label").value.trim()
+      };
+      try {
+        const resp = await fetch("/api/run", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        const res = await resp.json();
+        if (!res.ok) throw new Error(res.error || "启动失败");
+        showToast("云端内网压测已启动！");
+        startPolling();
+      } catch (e) {
+        showToast("启动失败：" + e.message);
+      }
+    }
+
+    async function doStop() {
+      await fetch("/api/stop", { method: "POST" });
+      showToast("已发送停止信号...");
+    }
+
+    async function doAudit() {
+      const voucherId = Number(document.getElementById("inp-voucher-id").value);
+      const initialStock = Number(document.getElementById("inp-stock").value);
+      try {
+        const resp = await fetch(`/api/audit?voucherId=${voucherId}&initialStock=${initialStock}`);
+        const res = await resp.json();
+        if (!res.ok) throw new Error(res.error);
+        renderAudit(res.audit);
+        showToast("一致性核对已刷新");
+        pollStatus();
+      } catch (e) {
+        showToast("核对失败：" + e.message);
+      }
+    }
+
+    async function clearHistory() {
+      await fetch("/api/history", { method: "DELETE" });
+      pollStatus();
+      showToast("历史记录已清空");
+    }
+
+    function copyMarkdown() {
+      if (!latestHistory.length) {
+        showToast("暂无记录可复制");
+        return;
+      }
+      const header = "| 标签 | 场景 | 并发 | 总请求 | QPS | Avg (ms) | P95 (ms) | P99 (ms) | 业务成功 | 异常数 | 一致性 |\n| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |";
+      const rows = latestHistory.map(r => {
+        const verdict = r.audit ? r.audit.verdict : "-";
+        return `| ${r.label} | ${SCENARIO_LABELS[r.scenario] || r.scenario} | ${r.concurrency} | ${r.completed} | ${r.qps} | ${r.avgMs} | ${r.p95Ms} | ${r.p99Ms} | ${r.bizSuccess} | ${r.httpError + r.bizOtherFail} | ${verdict} |`;
+      });
+      const md = [header, ...rows].join("\n");
+      navigator.clipboard.writeText(md)
+        .then(() => showToast("Markdown 压测对比表已复制到剪贴板！"))
+        .catch(() => showToast("复制失败，请检查浏览器剪贴板权限"));
+    }
+
+    function renderRun(r) {
+      if (!r) return;
+      const pct = r.totalRequests > 0 ? Math.min(100, Math.round((r.completed / r.totalRequests) * 100)) : 0;
+      const errCount = r.httpError + r.bizOtherFail;
+      const errRate = r.completed > 0 ? ((errCount / r.completed) * 100).toFixed(2) : "0.00";
+
+      document.getElementById("kpi-qps").textContent = Number(r.qps || 0).toFixed(1);
+      document.getElementById("kpi-elapsed").textContent = `耗时 ${Number(r.elapsedSec || 0).toFixed(2)} s · 并发 ${r.concurrency}`;
+      document.getElementById("kpi-p99").textContent = `${r.p99Ms || 0} ms`;
+      document.getElementById("kpi-lat-detail").textContent = `Avg ${r.avgMs || 0} · P50 ${r.p50Ms || 0} · P95 ${r.p95Ms || 0} ms`;
+      document.getElementById("kpi-success").textContent = r.bizSuccess;
+      document.getElementById("kpi-reject").textContent = `库存不足 ${r.bizSoldOut} · 重复拦截 ${r.bizDuplicate}`;
+      document.getElementById("kpi-err").textContent = errCount;
+      document.getElementById("kpi-err-rate").textContent = `错误率 ${errRate}%`;
+
+      const statusText = {
+        running: `压测进行中 · ${r.label} (${SCENARIO_LABELS[r.scenario] || r.scenario})`,
+        completed: `压测完成 · ${r.label} (${r.finishedAt || ""})`,
+        stopped: `已手动停止 · ${r.label}`,
+        error: `执行异常 · ${r.label}`
+      }[r.status] || r.status;
+
+      document.getElementById("prog-status").textContent = statusText;
+      document.getElementById("prog-count").textContent = `${r.completed} / ${r.totalRequests} (${pct}%)`;
+      document.getElementById("prog-fill").style.width = `${pct}%`;
+
+      const base = Math.max(r.completed, 1);
+      document.getElementById("seg-ok").style.width = `${(r.bizSuccess / base) * 100}%`;
+      document.getElementById("seg-soldout").style.width = `${(r.bizSoldOut / base) * 100}%`;
+      document.getElementById("seg-dup").style.width = `${(r.bizDuplicate / base) * 100}%`;
+      document.getElementById("seg-err").style.width = `${(errCount / base) * 100}%`;
+
+      document.getElementById("lg-ok").textContent = r.bizSuccess;
+      document.getElementById("lg-soldout").textContent = r.bizSoldOut;
+      document.getElementById("lg-dup").textContent = r.bizDuplicate;
+      document.getElementById("lg-err").textContent = errCount;
+
+      const errBox = document.getElementById("error-list");
+      if (r.errorSamples && r.errorSamples.length) {
+        errBox.style.display = "block";
+        errBox.innerHTML = "<b>异常样本（Top）：</b><br/>" +
+          r.errorSamples.map(e => `• [${e.count}次] ${escapeHtml(e.message)}`).join("<br/>");
+      } else {
+        errBox.style.display = "none";
+      }
+
+      drawChart(r.timeline || []);
+      if (r.audit) renderAudit(r.audit);
+    }
+
+    function renderAudit(a) {
+      if (!a) return;
+      const verdictEl = document.getElementById("audit-verdict");
+      if (a.verdict === "PASS") {
+        verdictEl.className = "badge badge-pass";
+        verdictEl.textContent = `PASS · ${a.checkedAt || ""}`;
+      } else if (a.verdict === "SYNCING") {
+        verdictEl.className = "badge badge-warn";
+        verdictEl.textContent = `异步落库中 · ${a.checkedAt || ""}`;
+      } else {
+        verdictEl.className = "badge badge-fail";
+        verdictEl.textContent = `FAIL · ${a.checkedAt || ""}`;
+      }
+
+      document.getElementById("au-mysql-stock").textContent = `${a.initialStock} → ${a.mysqlStock ?? "-"}`;
+      document.getElementById("au-redis-stock").textContent = a.redisStock ?? "-";
+      document.getElementById("au-orders").textContent = `${a.mysqlOrders ?? "-"} / ${a.redisOrderSetSize ?? "-"}`;
+      document.getElementById("au-users").textContent = `${a.mysqlUniqueUsers ?? "-"} / ${a.duplicateUsers ?? "-"}`;
+      document.getElementById("audit-msg").textContent = a.verdictMsg || "";
+
+      if (a.checks) {
+        const items = [
+          ["无负库存", a.checks.noNegativeStock],
+          ["防超卖守恒", a.checks.noOversell],
+          ["严格一人一单", a.checks.onePerUser],
+          ["Redis/MySQL 最终一致", a.checks.redisMysqlSynced]
+        ];
+        document.getElementById("audit-checks").innerHTML = items
+          .map(([label, ok]) => `<span class="badge ${ok ? "badge-pass" : "badge-fail"}">${ok ? "✓" : "✕"} ${label}</span>`)
+          .join("");
+      }
+    }
+
+    function renderHistory(list) {
+      latestHistory = list || [];
+      const tbody = document.getElementById("history-body");
+      if (!latestHistory.length) {
+        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:18px">暂无压测记录</td></tr>';
+        return;
+      }
+      tbody.innerHTML = latestHistory.map(r => {
+        const err = r.httpError + r.bizOtherFail;
+        let badge = '<span class="badge badge-idle">-</span>';
+        if (r.audit) {
+          const cls = r.audit.verdict === "PASS" ? "badge-pass" : (r.audit.verdict === "SYNCING" ? "badge-warn" : "badge-fail");
+          badge = `<span class="badge ${cls}">${r.audit.verdict}</span>`;
+        }
+        return `
+          <tr>
+            <td><b>${escapeHtml(r.label)}</b></td>
+            <td>${SCENARIO_LABELS[r.scenario] || r.scenario}</td>
+            <td>${r.concurrency} / ${r.completed}</td>
+            <td style="color:var(--cyan);font-weight:700">${r.qps}</td>
+            <td>${r.avgMs} / ${r.p95Ms} / <b>${r.p99Ms}</b></td>
+            <td>${r.bizSuccess} / ${r.bizSoldOut} / ${r.bizDuplicate} / <span style="color:${err ? "var(--danger)" : "var(--muted)"}">${err}</span></td>
+            <td>${badge}</td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    function drawChart(points) {
+      const canvas = document.getElementById("trend-chart");
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+      canvas.width = rect.width * dpr;
+      canvas.height = rect.height * dpr;
+      const ctx = canvas.getContext("2d");
+      ctx.scale(dpr, dpr);
+
+      const W = rect.width, H = rect.height;
+      const padL = 46, padR = 46, padT = 16, padB = 24;
+      const plotW = W - padL - padR;
+      const plotH = H - padT - padB;
+
+      ctx.clearRect(0, 0, W, H);
+
+      // Grid
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.12)";
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= 4; i++) {
+        const y = padT + (plotH * i) / 4;
+        ctx.beginPath();
+        ctx.moveTo(padL, y);
+        ctx.lineTo(W - padR, y);
+        ctx.stroke();
+      }
+
+      if (!points.length) {
+        ctx.fillStyle = "#64748b";
+        ctx.font = "13px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("点击「一键开始云端压测」后将在此实时绘制 QPS 与延迟曲线", W / 2, H / 2);
+        return;
+      }
+
+      const maxQps = Math.max(10, ...points.map(p => p.qps)) * 1.15;
+      const maxMs = Math.max(10, ...points.map(p => p.avgMs)) * 1.15;
+
+      // Axis labels
+      ctx.font = "11px sans-serif";
+      ctx.fillStyle = "#06b6d4";
+      ctx.textAlign = "right";
+      ctx.fillText(Math.round(maxQps) + "", padL - 6, padT + 8);
+      ctx.fillText("0", padL - 6, H - padB);
+
+      ctx.fillStyle = "#a78bfa";
+      ctx.textAlign = "left";
+      ctx.fillText(Math.round(maxMs) + "ms", W - padR + 6, padT + 8);
+      ctx.fillText("0ms", W - padR + 6, H - padB);
+
+      const xFor = idx => points.length === 1 ? padL + plotW / 2 : padL + (idx / (points.length - 1)) * plotW;
+
+      // QPS area + line
+      ctx.beginPath();
+      points.forEach((p, idx) => {
+        const x = xFor(idx);
+        const y = padT + plotH - (p.qps / maxQps) * plotH;
+        if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.strokeStyle = "#06b6d4";
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+
+      // Latency line
+      ctx.beginPath();
+      points.forEach((p, idx) => {
+        const x = xFor(idx);
+        const y = padT + plotH - (p.avgMs / maxMs) * plotH;
+        if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.strokeStyle = "#8b5cf6";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 3]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+    }
+
+    async function pollStatus() {
+      try {
+        const resp = await fetch("/api/status");
+        const data = await resp.json();
+        isRunning = !!data.running;
+        document.getElementById("btn-run").disabled = isRunning;
+        document.getElementById("btn-prepare").disabled = isRunning;
+        document.getElementById("btn-stop").disabled = !isRunning;
+
+        renderRun(data.currentRun);
+        renderHistory(data.history);
+
+        if (!isRunning && pollTimer) {
+          clearInterval(pollTimer);
+          pollTimer = null;
+        }
+      } catch (_) {}
+    }
+
+    function startPolling() {
+      if (pollTimer) clearInterval(pollTimer);
+      pollStatus();
+      pollTimer = setInterval(pollStatus, 400);
+    }
+
+    document.getElementById("inp-target").addEventListener("input", e => {
+      e.target.dataset.edited = "1";
+    });
+    window.addEventListener("resize", () => pollStatus());
+
+    refreshHealth();
+    pollStatus();
+  </script>
+</body>
+</html>

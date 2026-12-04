@@ -1,0 +1,173 @@
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: rlmall-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-rl_mall}
+      TZ: Asia/Shanghai
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --default-time-zone=+08:00
+      - --innodb-buffer-pool-size=1G
+      - --max-connections=500
+    ports:
+      # 仅监听云主机回环地址，不直接暴露到公网；本地开发请通过 SSH 隧道连接
+      - "127.0.0.1:${MYSQL_PORT:-3306}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./sql/rl_mall.sql:/docker-entrypoint-initdb.d/01-rl_mall.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks:
+      - rlmall-net
+
+  redis:
+    image: redis:7.2-alpine
+    container_name: rlmall-redis
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    command:
+      - sh
+      - -c
+      - exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD" --maxmemory 512mb --maxmemory-policy allkeys-lru
+    ports:
+      # 仅监听云主机回环地址，防止公网裸奔；本地开发请通过 SSH 隧道连接
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - rlmall-net
+
+  kafka:
+    image: apache/kafka:3.9.2
+    container_name: rlmall-kafka
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      # 单节点 KRaft 模式（无需 ZooKeeper）
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      # 双监听器：
+      # - PLAINTEXT://kafka:9092 供同网 Docker 容器（如 app）使用
+      # - EXTERNAL://127.0.0.1:29092 供本地 IDEA 通过 SSH 隧道连接（元数据也会返回 127.0.0.1:29092）
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093,EXTERNAL://0.0.0.0:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://127.0.0.1:${KAFKA_EXTERNAL_PORT:-29092}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      CLUSTER_ID: ${KAFKA_CLUSTER_ID:-MkU3OEVBNTcwNTJENDM2Qk}
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_HEAP_OPTS: "-Xms512m -Xmx1024m"
+    ports:
+      # 仅监听云主机回环地址，本地开发通过 SSH 隧道映射 29092 端口连接
+      - "127.0.0.1:${KAFKA_EXTERNAL_PORT:-29092}:29092"
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server 127.0.0.1:9092 >/dev/null 2>&1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    networks:
+      - rlmall-net
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: rlmall-app:latest
+    container_name: rlmall-app
+    restart: unless-stopped
+    # 默认 `docker compose up -d` 只启动中间件；全云端模式加 `--profile app` 即可拉起 Spring Boot
+    profiles: ["app"]
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    environment:
+      TZ: Asia/Shanghai
+      SPRING_PROFILES_ACTIVE: prod
+      JAVA_OPTS: ${JAVA_OPTS:--Xms512m -Xmx1024m}
+      # 直接用 Spring 标准环境变量注入，即使仓库未提交 application-prod.yml 也能零配置启动
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-rl_mall}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: 6379
+      SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD}
+      SPRING_DATA_REDIS_DATABASE: 0
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      UPLOAD_DIR: /app/uploads
+      LOGGING_LEVEL_COM_ZRL_RLMALL_SERVICE_IMPL_USERSERVICEIMPL: DEBUG
+    ports:
+      - "${APP_PORT:-8080}:8080"
+    volumes:
+      - app_uploads:/app/uploads
+    networks:
+      - rlmall-net
+
+  loadtest:
+    build:
+      context: ./loadtest
+      dockerfile: Dockerfile
+    image: rlmall-loadtest:latest
+    container_name: rlmall-loadtest
+    restart: unless-stopped
+    # 跟随全云端模式 (--profile app) 一同启动，也支持单独用 --profile loadtest 启动
+    profiles: ["app", "loadtest"]
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      TZ: Asia/Shanghai
+      LOADTEST_PORT: 8090
+      TARGET_BASE_URL: http://app:8080
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_USER: root
+      MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-rl_mall}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      REDIS_DATABASE: 0
+    ports:
+      - "${LOADTEST_PORT:-8090}:8090"
+    networks:
+      - rlmall-net
+
+volumes:
+  mysql_data:
+  redis_data:
+  kafka_data:
+  app_uploads:
+
+networks:
+  rlmall-net:
+    driver: bridge

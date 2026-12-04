@@ -65,3 +65,8 @@ build/
 .vscode/
 
 AGENT.md
+
+application-dev.yml
+application-prod.yml
+
+SKILLS

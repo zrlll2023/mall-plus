@@ -1,0 +1,14 @@
+.git
+.gitignore
+.idea
+.vscode
+.env
+.env.*
+target
+docs
+logs
+loadtest
+*.log
+*.hprof
+HELP.md
+AGENT.md

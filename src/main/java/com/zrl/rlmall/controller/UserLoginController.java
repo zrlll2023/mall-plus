@@ -42,7 +42,7 @@ public class UserLoginController {
 
     @Operation(summary = "使用手机号和验证码登录")
     @PostMapping("login")
-    public Result login(@RequestParam("Phone")LoginFormDTO loginForm, HttpSession session){
+    public Result login(@RequestBody LoginFormDTO loginForm, HttpSession session){
 
         return userService.login(loginForm,session);
     }
