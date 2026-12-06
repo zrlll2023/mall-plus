@@ -34,6 +34,10 @@ public class SeckillOrderConsumer {
 
     public void onSeckillOrder(ConsumerRecord<String, String> record, Acknowledgment ack) {
         SeckillOrderMessage msg = JSONUtil.toBean(record.value(), SeckillOrderMessage.class);
+        if (msg == null || msg.getOrderId() == null || msg.getUserId() == null || msg.getVoucherId() == null) {
+            // 命中 KafkaErrorHandlerConfig 的 NotRetryableExceptions，跳过无效重试直接路由至 DLT
+            throw new IllegalArgumentException("秒杀订单消息字段缺失，payload=" + record.value());
+        }
 
         // 显式构造落库实体，务必主动设置 status = 1（未支付），不把希望全寄托在表字段默认值上
         VoucherOrder order = new VoucherOrder();

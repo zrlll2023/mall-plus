@@ -3,6 +3,27 @@ spring:
     name: RLmall
   profiles:
     active: ${SPRING_PROFILES_ACTIVE:dev}
+  # 公共 Kafka 行为配置（不涉密，随 Git 同步；各环境仅需覆盖 bootstrap-servers）
+  kafka:
+    producer:
+      # 单节点 KRaft 副本数为 1，acks=all 可正常开启（切勿在 Broker 端配 min.insync.replicas>=2）
+      acks: all
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      properties:
+        enable.idempotence: true
+        delivery.timeout.ms: 10000
+        request.timeout.ms: 5000
+    consumer:
+      group-id: rlmall-seckill-order-group
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      max-poll-records: 50
+    listener:
+      ack-mode: manual_immediate
+      concurrency: 3
 
 server:
   port: ${SERVER_PORT:8080}
