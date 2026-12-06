@@ -9,6 +9,7 @@ import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.zrl.rlmall.utils.RedisIdWorker;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.Resource;
+import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
 import org.springframework.aop.framework.AopContext;
@@ -22,6 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.Collections;
 import java.util.concurrent.*;
 
+@Slf4j
 @Service
 public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, VoucherOrder> implements VoucherOrderService {
 
@@ -43,6 +45,13 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         SECKILL_SCRIPT.setLocation(new ClassPathResource("seckill.lua"));
         SECKILL_SCRIPT.setResultType(Long.class);
     }
+    private static final DefaultRedisScript<Long> SECKILL_ROLLBACK_SCRIPT;
+    static {
+        SECKILL_ROLLBACK_SCRIPT = new DefaultRedisScript<>();
+        SECKILL_ROLLBACK_SCRIPT.setLocation(new ClassPathResource("seckill_rollback.lua"));
+        SECKILL_ROLLBACK_SCRIPT.setResultType(Long.class);
+    }
+
     // 创建阻塞队列
     private BlockingQueue<VoucherOrder> orderTasks = new ArrayBlockingQueue<>(1024 * 1024);
     // 创建线程池
@@ -128,6 +137,37 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         return Result.ok(orderId);
     }
 
+    /**
+     * 幂等回补 Redis 库存与已购集合
+     * @param voucherId
+     * @param userId
+     */
+    @Override
+    public void rollbackRedisSeckill(Long voucherId, Long userId) {
+        Long rolledBack = stringRedisTemplate.execute(
+                SECKILL_ROLLBACK_SCRIPT,
+                Collections.emptyList(),
+                voucherId.toString(), userId.toString()
+        );
+        log.info("执行 Redis 秒杀回滚脚本完成，voucherId={}, userId={}, rolledBack={}",
+                voucherId, userId, rolledBack);
+    }
+
+    /**
+     * 反查 MySQL 确认订单是否已落库
+     * @param orderId
+     * @param userId
+     * @param voucherId
+     * @return
+     */
+    @Override
+    public boolean existsOrder(Long orderId, Long userId, Long voucherId) {
+        return query()
+                .eq("id", orderId)
+                .or(w -> w.eq("user_id", userId).eq("voucher_id", voucherId))
+                .count() > 0;
+    }
+
     /*
     @Override
     public Result seckillVoucher(Long voucherId) {
@@ -202,38 +242,19 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     // 子线程
     @Transactional(rollbackFor = Exception.class)
     public void createVoucherOrder(VoucherOrder voucherOrder) {
-        // 5.判断用户是否下过单
-        Long userId = voucherOrder.getUserId();
-        // 5.1.查询订单
-        long count = query().eq("user_id", userId).eq("voucher_id", voucherOrder.getVoucherId()).count();
-        // 5.2.判断是否存在
-        if (count > 0) {
-            log.error("已经购买过了，不能再次购买");
-            return;
-        }
-        // 6.扣减库存
+        // 1.先插入订单（依靠主键 id + 唯一联合索引 uk_user_voucher 兜底防重与消费幂等）
+        // 若触发重复键冲突，Spring DataAccess 会将其翻译为 DuplicateKeyException 抛给外层消费者做幂等 ACK
+        save(voucherOrder);
+        // 2. MySQL 乐观锁扣减库存（where voucher_id = ? and stock > 0）
+        //   防极端情况下 Redis 与 MySQL 数据漂移导致数据库出现负库存，守住财务底线
         boolean success = seckillVoucherService.update()
                 .setSql("stock = stock - 1")
-                .eq("voucher_id", voucherOrder.getVoucherId()) // .eq("stock", voucher.getStock()) // 乐观锁
-                .gt("stock", 0) // 优化乐观锁, where id = ? and stock > 0
+                .eq("voucher_id", voucherOrder.getVoucherId())
+                .gt("stock", 0)
                 .update();
+
         if (!success) {
-            log.error("库存不足");
-            return;
+            throw new IllegalStateException("MySQL 库存不足，事务回滚，voucherId=" + voucherOrder.getVoucherId());
         }
-        // 7.创建订单
-        save(voucherOrder);
-//        // 7.1 生成订单 ID，传入一个前缀用于区分业务
-//        long orderId = redisIdWorker.nextId("voucherOrder");
-//        // 7.2 构造订单实体对象
-//        VoucherOrder voucherOrder = new VoucherOrder();
-//        voucherOrder.setId(orderId);
-//        voucherOrder.setUserId(userId);
-//        voucherOrder.setVoucherId(voucherOrder);
-//        voucherOrder.setStatus(1);
-//        // 7.3 保存到数据库
-//        save(voucherOrder);
-//        // 8.返回订单id
-//        return Result.ok(orderId);
     }
 }
