@@ -42,6 +42,13 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         SECKILL_SCRIPT.setResultType(Long.class);
     }
 
+    private static final DefaultRedisScript<Long> SECKILL_ROLLBACK_SCRIPT;
+    static {
+        SECKILL_ROLLBACK_SCRIPT = new DefaultRedisScript<>();
+        SECKILL_ROLLBACK_SCRIPT.setLocation(new ClassPathResource("seckill_rollback.lua"));
+        SECKILL_ROLLBACK_SCRIPT.setResultType(Long.class);
+    }
+
     @Resource
     private KafkaTemplate<String, String> kafkaTemplate;
 
@@ -71,37 +78,61 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                     if (ex != null) {
                         log.error("秒杀订单投递 Kafka 失败，触发 Redis 回滚，orderId={}, userId={}, voucherId={}",
                                 orderId, userId, voucherId, ex);
-                        // todo rollbackRedisSeckill(voucherId, userId);
+                        rollbackRedisSeckill(voucherId, userId);
                     }
                 });
         // 5.返回下单id
         return Result.ok(orderId);
     }
 
+    /**
+     * 供 Kafka 生产者失败回调与 DLT 消费者调用，幂等回补 Redis 库存与已购集合
+     * @param voucherId
+     * @param userId
+     */
+    @Override // 实现 VoucherOrderService 接口中新增的回滚方法
+    public void rollbackRedisSeckill(Long voucherId, Long userId) {
+        Long rolledBack = stringRedisTemplate.execute(
+                SECKILL_ROLLBACK_SCRIPT,
+                Collections.emptyList(),
+                voucherId.toString(), userId.toString()
+        );
+        log.info("执行 Redis 秒杀回滚脚本完成，voucherId={}, userId={}, rolledBack={}",
+                voucherId, userId, rolledBack);
+    }
+
+    /**
+     * 供 DLT 消费者在回补 Redis 前反查 MySQL，确认该订单确实未落库
+     * @param orderId
+     * @param userId
+     * @param voucherId
+     * @return
+     */
+    @Override // 实现 VoucherOrderService 接口中新增的反查方法
+    public boolean existsOrder(Long orderId, Long userId, Long voucherId) {
+        return query()
+                .eq("id", orderId)
+                .or(w -> w.eq("user_id", userId).eq("voucher_id", voucherId))
+                .count() > 0;
+    }
+
     // 子线程
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void createVoucherOrder(VoucherOrder voucherOrder) {
-        // 5.判断用户是否下过单
-        Long userId = voucherOrder.getUserId();
-        // 5.1.查询订单
-        long count = query().eq("user_id", userId).eq("voucher_id", voucherOrder.getVoucherId()).count();
-        // 5.2.判断是否存在
-        if (count > 0) {
-            log.error("已经购买过了，不能再次购买");
-            return;
-        }
-        // 6.扣减库存
+        // 1.先插入订单（依靠主键 id + 唯一联合索引 uk_user_voucher 兜底防重与消费幂等）
+        // 若触发重复键冲突，Spring DataAccess 会将其翻译为 DuplicateKeyException 抛给外层消费者做幂等 ACK
+        save(voucherOrder);
+        // 2. MySQL 乐观锁扣减库存（where voucher_id = ? and stock > 0）
+        //   防极端情况下 Redis 与 MySQL 数据漂移导致数据库出现负库存，守住财务底线
         boolean success = seckillVoucherService.update()
                 .setSql("stock = stock - 1")
-                .eq("voucher_id", voucherOrder.getVoucherId()) // .eq("stock", voucher.getStock()) // 乐观锁
-                .gt("stock", 0) // 优化乐观锁, where id = ? and stock > 0
+                .eq("voucher_id", voucherOrder.getVoucherId())
+                .gt("stock", 0)
                 .update();
+
         if (!success) {
-            log.error("库存不足");
-            return;
+            throw new IllegalStateException("MySQL 库存不足，事务回滚，voucherId=" + voucherOrder.getVoucherId());
         }
-        // 7.创建订单
-        save(voucherOrder);
     }
 }
