@@ -14,6 +14,8 @@ HELP.md
 **/application-*.local.properties
 **/application-*.local.yml
 **/application-*.local.yaml
+src/main/resources/application-dev.yml
+src/main/resources/application-prod.yml
 
 ### Logs and JVM diagnostic output ###
 *.log
@@ -65,4 +67,5 @@ build/
 .vscode/
 
 AGENT.md
+AGENTS.md
 /SKILLS/
