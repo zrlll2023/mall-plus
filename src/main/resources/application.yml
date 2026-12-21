@@ -11,6 +11,8 @@ spring:
     password: root
 
 logging:
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] [req:%X{requestId}] %-5level %logger{36} - %msg%n"
   level:
     # 本地调试：显示用户模块的 DEBUG 日志，包括模拟验证码。
     com.zrl.rlmall.user: DEBUG
