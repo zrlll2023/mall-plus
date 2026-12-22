@@ -2,16 +2,17 @@ package com.zrl.rlmall.service.impl;
 
 import com.zrl.rlmall.dto.Result;
 import com.zrl.rlmall.entity.VoucherOrder;
+import com.zrl.rlmall.lock.Lock;
+import com.zrl.rlmall.lock.LockStrategy;
 import com.zrl.rlmall.mapper.VoucherOrderMapper;
 import com.zrl.rlmall.service.SeckillVoucherService;
 import com.zrl.rlmall.service.VoucherOrderService;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
+import com.zrl.rlmall.utils.RedisConstants;
 import com.zrl.rlmall.utils.RedisIdWorker;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
-import org.redisson.api.RLock;
-import org.redisson.api.RedissonClient;
 import org.springframework.aop.framework.AopContext;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -35,9 +36,6 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
 
     @Resource
     private RedisIdWorker redisIdWorker;
-
-    @Resource
-    private RedissonClient redissonClient;
 
     private static final DefaultRedisScript<Long> SECKILL_SCRIPT;
     static {
@@ -80,26 +78,15 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         }
     }
 
+    /**
+     * 通过 Spring 代理调用带 {@link Lock} 与 {@link Transactional} 的下单落库方法，
+     * 由 {@code LockAspect (Ordered=0)} 自动完成用户维度互斥加锁与事务后安全解锁。
+     *
+     * @param voucherOrder 待落库的秒杀订单对象
+     */
     private void handleVoucherOrder(VoucherOrder voucherOrder) {
-        // 1.获取用户
-        Long userId = voucherOrder.getUserId();
-        // 2.创建锁对象
-        // SimpleRedisLock lock = new SimpleRedisLock("order:" + userId, stringRedisTemplate);
-        RLock lock = redissonClient.getLock("lock:order:" + userId);
-        // 3.获取锁
-        boolean isLock = lock.tryLock();
-        // 4.判断是否获取成功锁
-        if (!isLock) {
-            // 获取锁失败，返回错误或重试
-            log.error("不允许重复下单");
-            return;
-        }
-        try {
-            proxy.createVoucherOrder(voucherOrder);
-        } finally {
-            // 释放锁
-            lock.unlock();
-        }
+        // 通过代理对象触发 @Lock (外层) -> @Transactional (内层) 完整切面链路
+        proxy.createVoucherOrder(voucherOrder);
     }
 
     private VoucherOrderService proxy;
@@ -239,7 +226,13 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     }
     */
 
-    // 子线程
+    /**
+     * 异步子线程落库秒杀订单并扣减 MySQL 库存。
+     * 使用声明式 {@link Lock} 按用户维度互斥，并在事务提交后自动释放锁。
+     *
+     * @param voucherOrder 待创建的秒杀订单
+     */
+    @Lock(name = RedisConstants.LOCK_ORDER_KEY + "#{voucherOrder.userId}", lockStrategy = LockStrategy.SKIP_FAST)
     @Transactional(rollbackFor = Exception.class)
     public void createVoucherOrder(VoucherOrder voucherOrder) {
         // 1.先插入订单（依靠主键 id + 唯一联合索引 uk_user_voucher 兜底防重与消费幂等）
