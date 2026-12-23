@@ -69,3 +69,6 @@ build/
 AGENT.md
 AGENTS.md
 /SKILLS/
+
+### Local Docker setup (not published to GitHub) ###
+/docker/
