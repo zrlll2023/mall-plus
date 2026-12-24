@@ -21,8 +21,12 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.time.LocalDateTime;
 import java.util.Collections;
+import java.util.Objects;
 
 /**
  * 秒杀优惠券订单服务实现类。
@@ -45,6 +49,11 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
 
     @Resource
     private RabbitMqHelper rabbitMqHelper;
+
+    private static final int ORDER_STATUS_UNPAID = 1;
+    private static final int ORDER_STATUS_PAID = 2;
+    private static final int ORDER_STATUS_USED = 3;
+    private static final int ORDER_STATUS_CANCELED = 4;
 
     private static final DefaultRedisScript<Long> SECKILL_SCRIPT;
     static {
@@ -129,20 +138,23 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     }
 
     /**
-     * 反查 MySQL 确认指定订单（或同一用户的同券订单）是否已成功落库。
+     * 反查 MySQL 确认指定订单（或同一用户的同券活跃订单）是否已成功落库。
      * <p>
-     * 供错误队列消费者在回补 Redis 前执行二次确认，避免对已落库订单误回补库存。
+     * 供错误队列消费者在回补 Redis 前执行二次确认，避免对已落库订单误回补库存；
+     * 排除历史已取消（{@code status = 4}）订单，避免干扰取消后再次抢购时的反查语义。
      *
      * @param orderId   订单 ID
      * @param userId    用户 ID
      * @param voucherId 秒杀优惠券 ID
-     * @return {@code true} 表示数据库中已存在对应订单，{@code false} 表示未落库
+     * @return {@code true} 表示数据库中已存在对应有效订单，{@code false} 表示未落库
      */
     @Override
     public boolean existsOrder(Long orderId, Long userId, Long voucherId) {
         return query()
                 .eq("id", orderId)
-                .or(w -> w.eq("user_id", userId).eq("voucher_id", voucherId))
+                .or(w -> w.eq("user_id", userId)
+                        .eq("voucher_id", voucherId)
+                        .ne("status", ORDER_STATUS_CANCELED))
                 .count() > 0;
     }
 
@@ -151,7 +163,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
      * <p>
      * 使用声明式 {@link Lock} 按“用户 + 优惠券”维度互斥（避免同用户并发抢不同券互相阻塞），
      * 抢锁超时后抛出异常交由 RabbitMQ 本地重试（杜绝 {@code SKIP_FAST} 静默 ACK 丢单）；
-     * 依靠数据库主键与唯一联合索引 {@code uk_user_voucher} 兜底防重，
+     * 依靠数据库主键与活跃态唯一联合索引 {@code uk_user_voucher_active} 兜底防重，
      * 同时采用 {@code stock > 0} 乐观锁 CAS 守住 MySQL 不超卖底线。
      *
      * @param voucherOrder 待创建的秒杀订单
@@ -164,7 +176,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     )
     @Transactional(rollbackFor = Exception.class)
     public void createVoucherOrder(VoucherOrder voucherOrder) {
-        // 1. 先插入订单（依靠主键 id + 唯一联合索引 uk_user_voucher 兜底防重与消费幂等）
+        // 1. 先插入订单（依靠主键 id + 活跃态唯一联合索引 uk_user_voucher_active 兜底防重与消费幂等）
         // 若触发重复键冲突，Spring DataAccess 会将其翻译为 DuplicateKeyException 抛给外层消费者做幂等 ACK
         save(voucherOrder);
 
@@ -179,5 +191,162 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         if (!success) {
             throw new IllegalStateException("MySQL 库存不足，事务回滚，voucherId=" + voucherOrder.getVoucherId());
         }
+    }
+
+    /**
+     * 系统超时自动取消未支付订单（无 {@code UserHolder} 依赖），并执行双库存回补。
+     * <p>
+     * 通过数据库乐观锁 CAS（{@code WHERE id = ? AND status = 1}）确保与并发支付严格互斥；
+     * 仅当关单成功时才回补 MySQL 秒杀库存，并通过事务提交后钩子回补 Redis 库存与已购集合，
+     * 防止 MySQL 事务回滚导致 Redis 多加库存。
+     *
+     * @param orderId   订单 ID
+     * @param voucherId 秒杀优惠券 ID
+     * @param userId    下单用户 ID
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void cancelTimeoutOrder(Long orderId, Long voucherId, Long userId) {
+        // 1. 状态机 CAS：仅当原状态为 1（未支付）才允许更新为 4（已取消）
+        boolean closed = lambdaUpdate()
+                .set(VoucherOrder::getStatus, ORDER_STATUS_CANCELED)
+                .set(VoucherOrder::getUpdateTime, LocalDateTime.now())
+                .eq(VoucherOrder::getId, orderId)
+                .eq(VoucherOrder::getStatus, ORDER_STATUS_UNPAID)
+                .update();
+        if (!closed) {
+            log.info("订单状态已变更，跳过超时关单，orderId={}", orderId);
+            return;
+        }
+
+        // 2. 回补 MySQL 秒杀库存
+        seckillVoucherService.update()
+                .setSql("stock = stock + 1")
+                .eq("voucher_id", voucherId)
+                .update();
+
+        // 3. 在 MySQL 事务提交后再执行 Redis 幂等回补，避免事务回滚引发 Redis 虚增库存
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    rollbackRedisSeckill(voucherId, userId);
+                }
+            });
+        } else {
+            rollbackRedisSeckill(voucherId, userId);
+        }
+        log.info("订单超时关单成功并已登记回补双库存，orderId={}，voucherId={}，userId={}",
+                orderId, voucherId, userId);
+    }
+
+    /**
+     * 模拟支付当前用户的未支付订单（CAS：1 -> 2）。
+     *
+     * @param orderId 订单 ID
+     * @param payType 支付方式（1：余额支付；2：支付宝；3：微信）
+     * @return 支付结果
+     */
+    @Override
+    public Result payOrder(Long orderId, Integer payType) {
+        // 1. 校验支付方式合法性（1：余额支付；2：支付宝；3：微信）
+        if (payType == null || payType < 1 || payType > 3) {
+            return Result.fail("不支持的支付方式");
+        }
+
+        // 2. 执行数据库乐观锁 CAS：仅允许订单本人将未支付（1）订单推进至已支付（2）
+        Long userId = UserHolder.getUser().getId();
+        LocalDateTime now = LocalDateTime.now();
+        boolean paid = lambdaUpdate()
+                .set(VoucherOrder::getStatus, ORDER_STATUS_PAID)
+                .set(VoucherOrder::getPayType, payType)
+                .set(VoucherOrder::getPayTime, now)
+                .set(VoucherOrder::getUpdateTime, now)
+                .eq(VoucherOrder::getId, orderId)
+                .eq(VoucherOrder::getUserId, userId)
+                .eq(VoucherOrder::getStatus, ORDER_STATUS_UNPAID)
+                .update();
+        if (paid) {
+            return Result.ok();
+        }
+
+        // 3. CAS 未命中时查询订单现状，返回精准业务提示
+        VoucherOrder order = lambdaQuery()
+                .eq(VoucherOrder::getId, orderId)
+                .eq(VoucherOrder::getUserId, userId)
+                .one();
+        if (order == null) {
+            return Result.fail("订单不存在");
+        }
+        if (Objects.equals(order.getStatus(), ORDER_STATUS_PAID)) {
+            return Result.fail("订单已支付，请勿重复支付");
+        }
+        if (Objects.equals(order.getStatus(), ORDER_STATUS_CANCELED)) {
+            return Result.fail("订单已超时取消，无法支付");
+        }
+        return Result.fail("当前订单状态不允许支付");
+    }
+
+    /**
+     * 核销当前用户已支付的代金券订单（CAS：2 -> 3）。
+     *
+     * @param orderId 订单 ID
+     * @return 核销结果
+     */
+    @Override
+    public Result useVoucherOrder(Long orderId) {
+        // 1. 执行数据库乐观锁 CAS：仅允许订单本人将已支付（2）订单推进至已核销（3）
+        Long userId = UserHolder.getUser().getId();
+        LocalDateTime now = LocalDateTime.now();
+        boolean used = lambdaUpdate()
+                .set(VoucherOrder::getStatus, ORDER_STATUS_USED)
+                .set(VoucherOrder::getUseTime, now)
+                .set(VoucherOrder::getUpdateTime, now)
+                .eq(VoucherOrder::getId, orderId)
+                .eq(VoucherOrder::getUserId, userId)
+                .eq(VoucherOrder::getStatus, ORDER_STATUS_PAID)
+                .update();
+        if (used) {
+            return Result.ok();
+        }
+
+        // 2. CAS 未命中时查询订单现状，返回精准业务提示
+        VoucherOrder order = lambdaQuery()
+                .eq(VoucherOrder::getId, orderId)
+                .eq(VoucherOrder::getUserId, userId)
+                .one();
+        if (order == null) {
+            return Result.fail("订单不存在");
+        }
+        if (Objects.equals(order.getStatus(), ORDER_STATUS_UNPAID)) {
+            return Result.fail("订单尚未支付，无法核销");
+        }
+        if (Objects.equals(order.getStatus(), ORDER_STATUS_USED)) {
+            return Result.fail("代金券已核销，请勿重复核销");
+        }
+        if (Objects.equals(order.getStatus(), ORDER_STATUS_CANCELED)) {
+            return Result.fail("订单已取消，无法核销");
+        }
+        return Result.fail("当前订单状态不允许核销");
+    }
+
+    /**
+     * 查询当前登录用户的指定订单详情。
+     *
+     * @param orderId 订单 ID
+     * @return 订单详情结果
+     */
+    @Override
+    public Result queryOrderById(Long orderId) {
+        // 1. 按订单 ID 与当前用户 ID 查询，防止越权访问他人订单
+        Long userId = UserHolder.getUser().getId();
+        VoucherOrder order = lambdaQuery()
+                .eq(VoucherOrder::getId, orderId)
+                .eq(VoucherOrder::getUserId, userId)
+                .one();
+        if (order == null) {
+            return Result.fail("订单不存在");
+        }
+        return Result.ok(order);
     }
 }

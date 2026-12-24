@@ -29,6 +29,9 @@ public interface MqConstants {
         /** 秒杀异步下单队列 */
         String SECKILL_ORDER_QUEUE = "seckill.order.queue";
 
+        /** 订单超时阶梯延迟巡检队列 */
+        String ORDER_DELAY_QUEUE = "rlmall.delay.order.query";
+
         /** 消费失败统一错误恢复队列 */
         String ERROR_QUEUE = "error.rlmall.queue";
     }

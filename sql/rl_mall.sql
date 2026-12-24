@@ -1274,8 +1274,9 @@ CREATE TABLE `tb_voucher_order`  (
   `use_time` timestamp NULL DEFAULT NULL COMMENT '核销时间',
   `refund_time` timestamp NULL DEFAULT NULL COMMENT '退款时间',
   `update_time` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  `active_flag` tinyint(1) GENERATED ALWAYS AS (IF(`status` = 4, NULL, 1)) STORED COMMENT '活跃态标识：非取消单为1，已取消为NULL，配合联合唯一索引允许取消后重新抢购',
   PRIMARY KEY (`id`) USING BTREE,
-  UNIQUE KEY `uk_user_voucher` (`user_id`, `voucher_id`) USING BTREE -- 新增：重投/一人一单物理唯一联合索引
+  UNIQUE KEY `uk_user_voucher_active` (`user_id`, `voucher_id`, `active_flag`) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_general_ci ROW_FORMAT = Compact;
 
 -- ----------------------------

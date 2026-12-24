@@ -225,7 +225,9 @@ class SeckillRabbitMqTest {
     @DisplayName("SeckillOrderConsumer 正常落库、遇重复键幂等跳过、遇其他异常向外抛出触发重试")
     void seckillOrderConsumer_shouldHandleNormalDuplicateAndRetryableErrors() {
         VoucherOrderService voucherOrderService = mock(VoucherOrderService.class);
-        SeckillOrderConsumer consumer = new SeckillOrderConsumer(voucherOrderService);
+        RabbitMqHelper rabbitMqHelper = mock(RabbitMqHelper.class);
+        SeckillOrderConsumer consumer = new SeckillOrderConsumer(
+                voucherOrderService, rabbitMqHelper, new OrderDelayProperties());
         SeckillOrderMessage message = new SeckillOrderMessage(60001L, 7L, 12L);
 
         // 1. 正常消费
@@ -303,7 +305,8 @@ class SeckillRabbitMqTest {
         AspectJProxyFactory proxyFactory = new AspectJProxyFactory(stubTarget);
         proxyFactory.addAspect(new LockAspect(redissonClient));
         VoucherOrderService proxy = proxyFactory.getProxy();
-        SeckillOrderConsumer consumer = new SeckillOrderConsumer(proxy);
+        SeckillOrderConsumer consumer = new SeckillOrderConsumer(
+                proxy, mock(RabbitMqHelper.class), new OrderDelayProperties());
 
         // 场景 A：同用户券 A 持锁时，消费券 B(202) 走独立锁键 lock:order:8888:202，正常放行并解锁
         assertDoesNotThrow(() -> consumer.onSeckillOrder(new SeckillOrderMessage(9001L, 8888L, 202L)));
