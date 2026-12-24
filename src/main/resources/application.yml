@@ -9,6 +9,19 @@ spring:
     url: jdbc:mysql://localhost:3306/rl_mall?serverTimezone=Asia/Shanghai
     username: root
     password: root
+  rabbitmq:
+    host: ${SPRING_RABBITMQ_HOST:127.0.0.1}
+    port: ${SPRING_RABBITMQ_PORT:5672}
+    username: ${SPRING_RABBITMQ_USERNAME:rlmall}
+    password: ${SPRING_RABBITMQ_PASSWORD:123456}
+    listener:
+      simple:
+        prefetch: 10
+        retry:
+          enabled: true
+          initial-interval: 1000ms
+          max-attempts: 3
+          stateless: true
 
 logging:
   pattern:
