@@ -57,7 +57,7 @@ public class VoucherOrderController {
      * @param payType 支付方式（1：余额支付；2：支付宝；3：微信），默认 1
      * @return 支付结果
      */
-    @Operation(summary = "模拟支付订单")
+    @Operation(summary = "模拟支付订单（余额/测试快捷入口，真实支付请走 /pay/order）")
     @PostMapping("{id}/pay")
     public Result payOrder(
             @PathVariable("id") Long orderId,

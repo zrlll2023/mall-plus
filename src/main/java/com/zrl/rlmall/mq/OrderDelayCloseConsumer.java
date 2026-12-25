@@ -2,6 +2,7 @@ package com.zrl.rlmall.mq;
 
 import com.zrl.rlmall.dto.OrderDelayQueryDTO;
 import com.zrl.rlmall.entity.VoucherOrder;
+import com.zrl.rlmall.pay.service.PayOrderService;
 import com.zrl.rlmall.service.VoucherOrderService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -31,6 +32,7 @@ public class OrderDelayCloseConsumer {
     private static final int ORDER_STATUS_UNPAID = 1;
 
     private final VoucherOrderService voucherOrderService;
+    private final PayOrderService payOrderService;
     private final RabbitMqHelper rabbitMqHelper;
 
     /**
@@ -57,9 +59,13 @@ public class OrderDelayCloseConsumer {
             return;
         }
 
-        // TODO(阶段07): 接入支付宝/微信真实支付后，可在此主动调用第三方查单接口；若已支付则执行 payOrder 并 return
+        // 2. 主动调用第三方支付查单接口兜底：若已支付则同步入账并立即早停，防止回调丢失导致误关单
+        if (payOrderService.queryAndSyncPayResult(order.getId())) {
+            log.info("延迟巡检主动查单命中已支付，已补齐订单状态并停止巡检，orderId={}", order.getId());
+            return;
+        }
 
-        // 2. 若仍有剩余阶梯延迟，弹出下一级间隔重新投递并立即 return（防止穿透到关单逻辑）
+        // 3. 若仍有剩余阶梯延迟，弹出下一级间隔重新投递并立即 return（防止穿透到关单逻辑）
         if (dto.hasNextDelay()) {
             long nextDelay = dto.removeFirst();
             rabbitMqHelper.sendDelayMessage(

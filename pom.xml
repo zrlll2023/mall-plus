@@ -106,6 +106,18 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-amqp</artifactId>
         </dependency>
+        <!-- 支付宝 EasySDK，用于支付宝沙箱当面付预下单、查单与回调验签。 -->
+        <dependency>
+            <groupId>com.alipay.sdk</groupId>
+            <artifactId>alipay-easysdk</artifactId>
+            <version>2.2.2</version>
+        </dependency>
+        <!-- 微信支付 APIv3 SDK，用于 Native 扫码预下单、查单与平台证书验签解密。 -->
+        <dependency>
+            <groupId>com.github.wechatpay-apiv3</groupId>
+            <artifactId>wechatpay-apache-httpclient</artifactId>
+            <version>0.4.8</version>
+        </dependency>
     </dependencies>
 
     <build>

@@ -8,6 +8,7 @@ import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
 import org.aspectj.lang.reflect.MethodSignature;
+import org.redisson.api.RBucket;
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
 import org.springframework.context.expression.MethodBasedEvaluationContext;
@@ -22,6 +23,7 @@ import org.springframework.expression.spel.standard.SpelExpressionParser;
 import org.springframework.stereotype.Component;
 
 import java.lang.reflect.Method;
+import java.time.Duration;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -58,21 +60,64 @@ public class LockAspect implements Ordered {
             throw new BizException("autoUnlock=false 防重限流模式下必须显式指定 leaseTime > 0");
         }
 
-        // 2. 解析 SpEL 动态锁名（禁止占位符求值为空），并按指定锁类型获取 Redisson 锁实例
+        // 2. 解析 SpEL 动态锁名（禁止占位符求值为空）
         String lockName = parseLockName(properties.name(), pjp);
-        RLock rLock = properties.lockType().getLock(redissonClient, lockName);
 
-        // 3. 按配置的抢锁策略尝试加锁；跳过策略失败时按返回类型安全返回 null 或基本类型零值
+        // 3. 防重限流模式（autoUnlock = false）：使用不可重入的 Redis SETNX + EXPIRE，
+        //    彻底杜绝同线程复用（如 Tomcat 线程池）触发 Redisson RLock 可重入穿透；
+        //    若目标方法执行异常失败，主动删除限流标记，允许用户立即重试
+        if (!properties.autoUnlock()) {
+            return handleRateLimitLock(pjp, properties, lockName);
+        }
+
+        // 4. 常规互斥锁模式：按指定锁类型获取 Redisson 锁实例并按策略抢锁
+        RLock rLock = properties.lockType().getLock(redissonClient, lockName);
         boolean success = properties.lockStrategy().tryLock(rLock, properties);
         if (!success) {
             return defaultReturnValue(pjp);
         }
 
-        // 4. 放行目标方法执行，并在 finally 中兜底释放锁，避免解锁异常覆盖业务主异常
+        // 5. 放行目标方法执行，并在 finally 中兜底释放锁，避免解锁异常覆盖业务主异常
         try {
             return pjp.proceed();
         } finally {
             unlockSafely(rLock, properties, lockName);
+        }
+    }
+
+    /**
+     * 执行不可重入的防重限流逻辑（{@code autoUnlock = false}）。
+     * <p>
+     * 基于 Redisson {@link RBucket#setIfAbsent(Object, Duration)}（底层 Redis {@code SET key 1 NX PX}）实现，
+     * 即使同一工作线程在租期内重复进入也会被严格拦截；当业务或下游调用抛出异常时主动清理标记，
+     * 避免首次失败未生效却误拦用户后续立即重试。
+     *
+     * @param pjp        连接点上下文
+     * @param properties 锁注解配置
+     * @param lockName   解析后的 Redis 键名
+     * @return 目标方法返回值或跳过策略默认零值
+     * @throws Throwable 目标方法抛出的异常
+     */
+    private Object handleRateLimitLock(ProceedingJoinPoint pjp, Lock properties, String lockName) throws Throwable {
+        RBucket<String> bucket = redissonClient.getBucket(lockName);
+        Duration ttl = Duration.ofMillis(properties.timeUnit().toMillis(properties.leaseTime()));
+        boolean acquired = bucket.setIfAbsent("1", ttl);
+        if (!acquired) {
+            if (properties.lockStrategy() == LockStrategy.FAIL_FAST
+                    || properties.lockStrategy() == LockStrategy.FAIL_AFTER_RETRY_TIMEOUT) {
+                throw new BizException(properties.failMsg());
+            }
+            return defaultReturnValue(pjp);
+        }
+        try {
+            return pjp.proceed();
+        } catch (Throwable ex) {
+            try {
+                bucket.delete();
+            } catch (Exception delEx) {
+                log.error("释放防重限流标记异常，lockName={}", lockName, delEx);
+            }
+            throw ex;
         }
     }
 

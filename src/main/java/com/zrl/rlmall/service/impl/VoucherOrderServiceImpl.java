@@ -1,5 +1,6 @@
 package com.zrl.rlmall.service.impl;
 
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.zrl.rlmall.dto.Result;
 import com.zrl.rlmall.entity.VoucherOrder;
@@ -9,6 +10,9 @@ import com.zrl.rlmall.mapper.VoucherOrderMapper;
 import com.zrl.rlmall.mq.MqConstants;
 import com.zrl.rlmall.mq.RabbitMqHelper;
 import com.zrl.rlmall.mq.SeckillOrderMessage;
+import com.zrl.rlmall.pay.entity.PayOrder;
+import com.zrl.rlmall.pay.enums.PayOrderStatusEnum;
+import com.zrl.rlmall.pay.mapper.PayOrderMapper;
 import com.zrl.rlmall.service.SeckillVoucherService;
 import com.zrl.rlmall.service.VoucherOrderService;
 import com.zrl.rlmall.utils.RedisConstants;
@@ -16,6 +20,7 @@ import com.zrl.rlmall.utils.RedisIdWorker;
 import com.zrl.rlmall.utils.UserHolder;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -25,6 +30,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDateTime;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Objects;
 
@@ -49,6 +55,9 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
 
     @Resource
     private RabbitMqHelper rabbitMqHelper;
+
+    @Autowired(required = false)
+    private PayOrderMapper payOrderMapper;
 
     private static final int ORDER_STATUS_UNPAID = 1;
     private static final int ORDER_STATUS_PAID = 2;
@@ -219,11 +228,20 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
             return;
         }
 
-        // 2. 回补 MySQL 秒杀库存
+        // 2. 回补 MySQL 秒杀库存，并联动 CAS 关闭关联支付单（0/1 -> 2），防止超时后迟到回调导致双表状态分裂
         seckillVoucherService.update()
                 .setSql("stock = stock + 1")
                 .eq("voucher_id", voucherId)
                 .update();
+        if (payOrderMapper != null) {
+            payOrderMapper.update(null, new LambdaUpdateWrapper<PayOrder>()
+                    .set(PayOrder::getStatus, PayOrderStatusEnum.TRADE_CLOSED.getValue())
+                    .set(PayOrder::getUpdateTime, LocalDateTime.now())
+                    .eq(PayOrder::getBizOrderNo, orderId)
+                    .in(PayOrder::getStatus, Arrays.asList(
+                            PayOrderStatusEnum.NOT_COMMIT.getValue(),
+                            PayOrderStatusEnum.WAIT_BUYER_PAY.getValue())));
+        }
 
         // 3. 在 MySQL 事务提交后再执行 Redis 幂等回补，避免事务回滚引发 Redis 虚增库存
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
@@ -285,6 +303,30 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
             return Result.fail("订单已超时取消，无法支付");
         }
         return Result.fail("当前订单状态不允许支付");
+    }
+
+    /**
+     * 系统级订单支付入账（无 {@code UserHolder} 依赖，CAS：1 -> 2）。
+     * <p>
+     * 供第三方支付异步回调（{@code /notify/**}）与延迟队列主动查单兜底调用，
+     * 依靠数据库乐观锁 {@code WHERE id = ? AND status = 1} 保证与并发超时关单严格互斥。
+     *
+     * @param orderId 业务订单 ID
+     * @param payType 支付方式（1：余额/模拟；2：支付宝；3：微信）
+     * @param payTime 支付成功时间（为空时取当前时间）
+     * @return {@code true} 表示本次 CAS 入账成功，{@code false} 表示订单已非未支付态
+     */
+    @Override
+    public boolean markOrderPaid(Long orderId, Integer payType, LocalDateTime payTime) {
+        LocalDateTime effectivePayTime = payTime == null ? LocalDateTime.now() : payTime;
+        return lambdaUpdate()
+                .set(VoucherOrder::getStatus, ORDER_STATUS_PAID)
+                .set(VoucherOrder::getPayType, payType)
+                .set(VoucherOrder::getPayTime, effectivePayTime)
+                .set(VoucherOrder::getUpdateTime, LocalDateTime.now())
+                .eq(VoucherOrder::getId, orderId)
+                .eq(VoucherOrder::getStatus, ORDER_STATUS_UNPAID)
+                .update();
     }
 
     /**

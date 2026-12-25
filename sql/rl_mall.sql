@@ -1283,4 +1283,30 @@ CREATE TABLE `tb_voucher_order`  (
 -- Records of tb_voucher_order
 -- ----------------------------
 
+-- ----------------------------
+-- Table structure for tb_pay_order
+-- ----------------------------
+DROP TABLE IF EXISTS `tb_pay_order`;
+CREATE TABLE `tb_pay_order`  (
+  `id` bigint(20) NOT NULL AUTO_INCREMENT COMMENT '主键',
+  `biz_order_no` bigint(20) NOT NULL COMMENT '业务订单号（关联 tb_voucher_order.id）',
+  `pay_order_no` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT '支付单号（发给第三方的唯一商户单号）',
+  `biz_user_id` bigint(20) UNSIGNED NOT NULL COMMENT '支付用户id',
+  `pay_channel_code` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT '支付渠道编码：aliPay / wxPay / mockPay',
+  `amount` bigint(20) UNSIGNED NOT NULL COMMENT '支付金额，单位：分',
+  `qr_code_url` varchar(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL DEFAULT NULL COMMENT '第三方扫码支付二维码链接',
+  `status` tinyint(2) UNSIGNED NOT NULL DEFAULT 0 COMMENT '支付状态：0-未提交，1-待支付，2-已关闭，3-已支付',
+  `pay_over_time` datetime NULL DEFAULT NULL COMMENT '支付超时截止时间',
+  `pay_success_time` datetime NULL DEFAULT NULL COMMENT '支付成功时间',
+  `create_time` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  `update_time` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (`id`) USING BTREE,
+  UNIQUE KEY `uk_biz_order_no` (`biz_order_no`) USING BTREE,
+  UNIQUE KEY `uk_pay_order_no` (`pay_order_no`) USING BTREE
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_general_ci COMMENT = '统一支付流水表，与业务订单解耦以支持渠道切换与回调对账' ROW_FORMAT = Compact;
+
+-- ----------------------------
+-- Records of tb_pay_order
+-- ----------------------------
+
 SET FOREIGN_KEY_CHECKS = 1;

@@ -19,6 +19,7 @@ public class MvcConfig implements WebMvcConfigurer {
                 .excludePathPatterns(
                         "/user/code",
                         "/user/login",
+                        "/notify/**",
                         "/doc.html",
                         "/webjars/**",
                         "/v3/api-docs",

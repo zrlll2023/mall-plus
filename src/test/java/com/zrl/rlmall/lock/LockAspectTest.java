@@ -13,6 +13,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+import org.redisson.api.RBucket;
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -25,6 +26,7 @@ import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -117,6 +119,15 @@ class LockAspectTest {
         // 3. 等待 TTL 过期后再次发起，应重新成功
         Thread.sleep(260);
         assertEquals("applied-2001", testService.rateLimitedApply(2001L));
+    }
+
+    @Test
+    @DisplayName("加固4：autoUnlock=false 防重模式下业务抛异常时立即释放标记，允许用户立刻重试")
+    void testAutoUnlockFalseReleasesOnExceptionForImmediateRetry() {
+        // 1. 第 1 次业务失败抛异常
+        assertThrows(BizException.class, () -> testService.rateLimitedFailOnce(2002L, true));
+        // 2. 无需等待 200ms TTL，立即重试成功
+        assertEquals("recovered-2002", testService.rateLimitedFailOnce(2002L, false));
     }
 
     @Test
@@ -290,6 +301,15 @@ class LockAspectTest {
             return "applied-" + orderId;
         }
 
+        @Lock(name = "lock:pay:retry:#{orderId}", leaseTime = 200, timeUnit = TimeUnit.MILLISECONDS,
+                autoUnlock = false, lockStrategy = LockStrategy.FAIL_FAST)
+        public String rateLimitedFailOnce(Long orderId, boolean shouldFail) {
+            if (shouldFail) {
+                throw new BizException("渠道暂不可用");
+            }
+            return "recovered-" + orderId;
+        }
+
         @Lock(name = "lock:invalid:#{orderId}", autoUnlock = false)
         public String invalidAutoUnlock(Long orderId) {
             return "never-" + orderId;
@@ -360,12 +380,49 @@ class LockAspectTest {
         @Bean
         RedissonClient redissonClient(List<String> events, List<String> acquiredLockNames) {
             Map<String, RLock> lockPool = new ConcurrentHashMap<>();
+            Map<String, RBucket<Object>> bucketPool = new ConcurrentHashMap<>();
             RedissonClient client = Mockito.mock(RedissonClient.class);
             when(client.getLock(anyString())).thenAnswer(inv -> {
                 String name = inv.getArgument(0);
                 return lockPool.computeIfAbsent(name, key -> createInMemoryLock(key, events, acquiredLockNames));
             });
+            when(client.getBucket(anyString())).thenAnswer(inv -> {
+                String name = inv.getArgument(0);
+                return bucketPool.computeIfAbsent(name, key -> createInMemoryBucket(key, events, acquiredLockNames));
+            });
             return client;
+        }
+
+        /**
+         * 构造支持不可重入 setIfAbsent + TTL + delete 的内存 RBucket 桩，用于测试防重限流模式。
+         */
+        @SuppressWarnings("unchecked")
+        private static RBucket<Object> createInMemoryBucket(String name, List<String> events, List<String> acquiredLockNames) {
+            RBucket<Object> bucket = Mockito.mock(RBucket.class);
+            AtomicReference<Long> expireAtMillis = new AtomicReference<>(0L);
+
+            when(bucket.setIfAbsent(any(), any(Duration.class))).thenAnswer(inv -> {
+                Duration ttl = inv.getArgument(1);
+                synchronized (bucket) {
+                    long now = System.currentTimeMillis();
+                    if (now < expireAtMillis.get()) {
+                        return false;
+                    }
+                    expireAtMillis.set(now + ttl.toMillis());
+                    events.add("ratelimit:" + name);
+                    acquiredLockNames.add(name);
+                    return true;
+                }
+            });
+
+            when(bucket.delete()).thenAnswer(inv -> {
+                synchronized (bucket) {
+                    expireAtMillis.set(0L);
+                    events.add("ratelimit-del:" + name);
+                    return true;
+                }
+            });
+            return bucket;
         }
 
         @Bean

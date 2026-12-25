@@ -29,3 +29,25 @@ logging:
   level:
     # 本地调试：显示用户模块的 DEBUG 日志，包括模拟验证码。
     com.zrl.rlmall.user: DEBUG
+
+rlmall:
+  pay:
+    ali:
+      enabled: ${ALIPAY_ENABLED:false}
+      protocol: https
+      gateway-host: ${ALIPAY_GATEWAY_HOST:openapi-sandbox.dl.alipaydev.com}
+      sign-type: RSA2
+      app-id: ${ALIPAY_APP_ID:}
+      merchant-private-key: ${ALIPAY_MERCHANT_PRIVATE_KEY:}
+      alipay-public-key: ${ALIPAY_PUBLIC_KEY:}
+      notify-url: ${ALIPAY_NOTIFY_URL:}
+    wx:
+      enabled: ${WXPAY_ENABLED:false}
+      app-id: ${WXPAY_APP_ID:}
+      mch-id: ${WXPAY_MCH_ID:}
+      mch-serial-no: ${WXPAY_MCH_SERIAL_NO:}
+      api-v3-key: ${WXPAY_API_V3_KEY:}
+      private-key: ${WXPAY_PRIVATE_KEY:}
+      notify-url: ${WXPAY_NOTIFY_URL:}
+    mock:
+      enabled: ${MOCK_PAY_ENABLED:false}

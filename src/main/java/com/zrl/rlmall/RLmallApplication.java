@@ -7,7 +7,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.context.annotation.EnableAspectJAutoProxy;
 
 @EnableAspectJAutoProxy(exposeProxy = true)
-@MapperScan("com.zrl.rlmall.mapper")
+@MapperScan({"com.zrl.rlmall.mapper", "com.zrl.rlmall.pay.mapper"})
 @SpringBootApplication
 public class RLmallApplication {
 

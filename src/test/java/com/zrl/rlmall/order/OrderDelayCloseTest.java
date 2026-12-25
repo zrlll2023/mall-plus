@@ -14,6 +14,7 @@ import com.zrl.rlmall.mq.OrderDelayProperties;
 import com.zrl.rlmall.mq.RabbitMqHelper;
 import com.zrl.rlmall.mq.SeckillOrderConsumer;
 import com.zrl.rlmall.mq.SeckillOrderMessage;
+import com.zrl.rlmall.pay.service.PayOrderService;
 import com.zrl.rlmall.service.SeckillVoucherService;
 import com.zrl.rlmall.service.VoucherOrderService;
 import com.zrl.rlmall.service.impl.VoucherOrderServiceImpl;
@@ -114,8 +115,9 @@ class OrderDelayCloseTest {
     @Test
     void shouldStopWhenOrderAlreadyPaidOrMissing() {
         VoucherOrderService voucherOrderService = mock(VoucherOrderService.class);
+        PayOrderService payOrderService = mock(PayOrderService.class);
         RabbitMqHelper rabbitMqHelper = mock(RabbitMqHelper.class);
-        OrderDelayCloseConsumer consumer = new OrderDelayCloseConsumer(voucherOrderService, rabbitMqHelper);
+        OrderDelayCloseConsumer consumer = new OrderDelayCloseConsumer(voucherOrderService, payOrderService, rabbitMqHelper);
 
         // 1. 订单已支付
         VoucherOrder paidOrder = new VoucherOrder().setId(3001L).setStatus(2).setUserId(10L).setVoucherId(5L);
@@ -133,8 +135,9 @@ class OrderDelayCloseTest {
     @Test
     void shouldRequeueNextDelayAndReturnWithoutCancelingWhenDelaysRemain() {
         VoucherOrderService voucherOrderService = mock(VoucherOrderService.class);
+        PayOrderService payOrderService = mock(PayOrderService.class);
         RabbitMqHelper rabbitMqHelper = mock(RabbitMqHelper.class);
-        OrderDelayCloseConsumer consumer = new OrderDelayCloseConsumer(voucherOrderService, rabbitMqHelper);
+        OrderDelayCloseConsumer consumer = new OrderDelayCloseConsumer(voucherOrderService, payOrderService, rabbitMqHelper);
 
         VoucherOrder unpaidOrder = new VoucherOrder().setId(3003L).setStatus(1).setUserId(10L).setVoucherId(5L);
         when(voucherOrderService.getById(3003L)).thenReturn(unpaidOrder);
@@ -156,8 +159,9 @@ class OrderDelayCloseTest {
     @Test
     void shouldCancelTimeoutOrderWhenDelaysExhausted() {
         VoucherOrderService voucherOrderService = mock(VoucherOrderService.class);
+        PayOrderService payOrderService = mock(PayOrderService.class);
         RabbitMqHelper rabbitMqHelper = mock(RabbitMqHelper.class);
-        OrderDelayCloseConsumer consumer = new OrderDelayCloseConsumer(voucherOrderService, rabbitMqHelper);
+        OrderDelayCloseConsumer consumer = new OrderDelayCloseConsumer(voucherOrderService, payOrderService, rabbitMqHelper);
 
         VoucherOrder unpaidOrder = new VoucherOrder().setId(3004L).setStatus(1).setUserId(10L).setVoucherId(5L);
         when(voucherOrderService.getById(3004L)).thenReturn(unpaidOrder);

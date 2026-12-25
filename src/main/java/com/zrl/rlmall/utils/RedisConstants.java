@@ -27,6 +27,8 @@ public class RedisConstants {
 
     public static final String LOCK_ORDER_KEY = "lock:order:";
 
+    public static final String LOCK_PAY_APPLY_KEY = "lock:pay:apply:";
+
     public static final String CACHE_VOUCHER_ID = "cache:voucher:id:";
 
     public static final Long CACHE_VOUCHER_ID_TTL = 30L;
